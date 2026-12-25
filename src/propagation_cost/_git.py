@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import assert_never
 
 from ._models import Directory, NoSnapshotError, Repository, Scope, Snapshot
+from ._paths import infer_source_root, validate_source_root
 
 
 def _git(repo: Repository, *args: str, data: bytes = b"") -> bytes:
@@ -129,6 +130,12 @@ def read_snapshot(repo: Repository, month: str) -> Snapshot:
     if not paths:
         raise NoSnapshotError(f"No eligible .py files under {root!r} at {commit[:12]}")
 
+    if repo.source_root is None:
+        source_root = infer_source_root(root, blobs, paths)
+    else:
+        source_root = str(repo.source_root)
+        validate_source_root(source_root, paths)
+
     # Read all blobs in one Git process. Each header gives the length in bytes.
     request = "".join(blobs[p] + "\n" for p in paths).encode()
     stream = BytesIO(_git(repo, "cat-file", "--batch", data=request))
@@ -140,4 +147,7 @@ def read_snapshot(repo: Repository, month: str) -> Snapshot:
         sources[path] = stream.read(int(length))
         if stream.read(1) != b"\n":
             raise RuntimeError(f"Incomplete Git response for {path}")
-    return Snapshot(month, commit, timestamp, root, sources, tuple(tests), tuple(other))
+    return Snapshot(
+        month, commit, timestamp, root, sources, tuple(tests), tuple(other),
+        source_root=source_root,
+    )

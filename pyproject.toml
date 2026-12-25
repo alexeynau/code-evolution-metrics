@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "propagation-cost"
-version = "0.1.0"
+version = "0.1.1"
 description = "Measure propagation cost from static Python imports in monthly Git snapshots."
 readme = "README.md"
 requires-python = ">=3.11"

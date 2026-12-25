@@ -51,7 +51,7 @@ def analyze_propagation_cost(repo: Repository, month: str) -> PropagationCostRep
         case DependencyStrategy.IMPORTS:
             graph = import_graph(
                 snapshot.sources,
-                snapshot.root_path,
+                source_root=snapshot.source_root,
                 on_syntax_error=repo.on_syntax_error,
                 issues=issues,
             )
@@ -65,6 +65,7 @@ def analyze_propagation_cost(repo: Repository, month: str) -> PropagationCostRep
         scope=repo.scope,
         dependency_strategy=repo.dependency_strategy,
         root_path=snapshot.root_path,
+        source_root=snapshot.source_root,
         graph=graph,
         pairs=_pair_count(graph),
         issues=tuple(issues),

@@ -10,6 +10,7 @@ from propagation_cost import (
     SyntaxErrorStrategy,
     dependency_matrix,
     import_graph,
+    module_index,
     propagation_cost_from_graph,
     reachable,
 )
@@ -82,6 +83,22 @@ class GraphTests(unittest.TestCase):
                 graph = import_graph(sources, root)
                 self.assertEqual(graph["src/pkg/__init__.py"], {"src/pkg/api.py"})
                 self.assertEqual(graph["src/pkg/api.py"], {"src/pkg/helper.py"})
+
+    def test_explicit_source_root_has_no_layout_heuristics(self):
+        sources = {
+            "src/ns/pkg/__init__.py": b"import ns.pkg.helper",
+            "src/ns/pkg/helper.py": b"",
+        }
+        path = "src/ns/pkg/helper.py"
+        self.assertEqual(module_index(sources, "src/ns/pkg")["ns.pkg.helper"], path)
+        self.assertEqual(module_index(sources, source_root="src")["ns.pkg.helper"], path)
+        self.assertEqual(module_index(sources, source_root=".")["src.ns.pkg.helper"], path)
+        self.assertEqual(module_index(sources, source_root="src/ns/pkg")["helper"], path)
+        self.assertEqual(import_graph(sources, source_root="src"), import_graph(sources, "src"))
+        with self.assertRaisesRegex(ValueError, "outside source_root"):
+            import_graph(sources, source_root="lib")
+        with self.assertRaisesRegex(ValueError, "either root or source_root"):
+            module_index(sources, root="src", source_root=".")
 
     def test_syntax_errors_propagate_by_default(self):
         with self.assertRaises(SyntaxError) as error:

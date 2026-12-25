@@ -5,22 +5,35 @@ import tokenize
 import warnings
 from importlib.util import resolve_name
 from io import BytesIO
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from ._models import ImportRecoveryError, ParseIssue, SyntaxErrorStrategy
+from ._paths import infer_source_root, relative_path, validate_source_root
 
 
-def module_index(sources: dict[str, bytes], root: str) -> dict[str, str]:
-    """Map qualified module names to paths, including package initializers."""
-    directory = PurePosixPath(root)
-    # Keep the package name but strip a source directory prefix such as src/.
-    if str(directory / "__init__.py") in sources:
-        directory = directory.parent
+def module_index(
+    sources: dict[str, bytes],
+    root: str | None = None,
+    *,
+    source_root: Path | str | None = None,
+) -> dict[str, str]:
+    """Map qualified names to files. Use source_root for an exact import base.
+
+    The legacy root argument is a directory hint for automatic detection.
+    """
+    if source_root is not None:
+        if root is not None:
+            raise ValueError("Pass either root or source_root, not both")
+        base = relative_path(source_root, "source_root")
+        validate_source_root(base, sources)
+    else:
+        base = infer_source_root(root or ".", sources, sources)
+    directory = PurePosixPath(base or ".")
     modules = {}
     for path in sources:
         relative = PurePosixPath(path).relative_to(directory)
         parts = relative.with_suffix("").parts
-        if root == "." and parts and parts[0] == "src" and "src/__init__.py" not in sources:
+        if base is None and parts[0] == "src":
             parts = parts[1:]
         if parts and parts[-1] == "__init__":
             parts = parts[:-1]
@@ -86,16 +99,17 @@ def _imports(
 
 def import_graph(
     sources: dict[str, bytes],
-    root: str = ".",
+    root: str | None = None,
     *,
+    source_root: Path | str | None = None,
     on_syntax_error: SyntaxErrorStrategy = SyntaxErrorStrategy.RAISE,
     issues: list[ParseIssue] | None = None,
 ) -> dict[str, set[str]]:
-    """Build a graph with an edge from each file to each internal module it imports."""
+    """Build edges within sources, resolving module names relative to source_root."""
     if not isinstance(on_syntax_error, SyntaxErrorStrategy):
         raise TypeError("on_syntax_error must be a SyntaxErrorStrategy")
     log = issues if issues is not None else []
-    modules = module_index(sources, root)
+    modules = module_index(sources, root, source_root=source_root)
     graph = {path: set() for path in sorted(sources)}
     for module, path in modules.items():
         package = module if PurePosixPath(path).name == "__init__.py" else module.rpartition(".")[0]
@@ -110,7 +124,7 @@ def import_graph(
                         base = resolve_name("." * node.level + base, package)
                     except ImportError as exc:
                         raise ValueError(
-                            f"{path}:{node.lineno}: check package boundaries and the selected scope"
+                            f"{path}:{node.lineno}: check package boundaries and source_root"
                         ) from exc
                 for alias in node.names:
                     child = f"{base}.{alias.name}"

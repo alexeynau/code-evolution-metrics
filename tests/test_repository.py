@@ -17,6 +17,8 @@ from propagation_cost import (
     SyntaxErrorStrategy,
     analyze_propagation_cost,
     calculate_propagation_cost,
+    import_graph,
+    read_snapshot,
 )
 
 
@@ -99,6 +101,81 @@ class RepositoryTests(unittest.TestCase):
                 self.assertEqual(report.scope, scope)
                 self.assertIs(report.dependency_strategy, DependencyStrategy.IMPORTS)
                 self.assertEqual((report.root_path, report.n), (selected, count))
+
+    def test_nested_package_keeps_qualified_names_without_expanding_scope(self):
+        root = "src/openCHA/datapipes"
+        self.commit("2025-01-01T10:00:00Z", {
+            "src/openCHA/__init__.py": "",
+            "src/openCHA/outside.py": "",
+            f"{root}/__init__.py": (
+                "from openCHA.datapipes.memory import Memory\n"
+                "from openCHA.datapipes import a, b, c, d\n"
+                "import openCHA.outside\n"
+            ),
+            f"{root}/memory.py": "import openCHA.datapipes",
+            f"{root}/a.py": "from . import value",
+            f"{root}/b.py": "from .. import datapipes",
+            f"{root}/c.py": "",
+            f"{root}/d.py": "",
+        })
+        for base in (None, "src"):
+            with self.subTest(source_root=base):
+                repo = Repository(
+                    self.path, Directory(root), DependencyStrategy.IMPORTS, source_root=base
+                )
+                snapshot = read_snapshot(repo, "2025-01")
+                report = analyze_propagation_cost(repo, "2025-01")
+                self.assertEqual(snapshot.root_path, root)
+                self.assertEqual(snapshot.source_root, "src")
+                self.assertEqual(report.root_path, root)
+                self.assertEqual(report.source_root, "src")
+                self.assertEqual(report.graph, import_graph(snapshot.sources, root="src"))
+                self.assertEqual((report.n, report.edges, report.pairs), (6, 8, 26))
+                self.assertEqual(calculate_propagation_cost(repo, "2025-01"), 26 / 36)
+
+    def test_package_ancestors_come_from_the_selected_commit(self):
+        self.commit("2025-01-01T10:00:00Z", {
+            "lib/parent/sub/__init__.py": "import parent.sub.helper",
+            "lib/parent/sub/helper.py": "",
+        })
+        self.commit("2025-02-01T10:00:00Z", {"lib/parent/__init__.py": "x ="})
+        repo = Repository(self.path, Directory("lib/parent/sub"), DependencyStrategy.IMPORTS)
+        january = analyze_propagation_cost(repo, "2025-01")
+        february = analyze_propagation_cost(repo, "2025-02")
+        self.assertEqual((january.source_root, january.edges), ("lib/parent", 0))
+        self.assertEqual((february.source_root, february.edges), ("lib", 1))
+        self.assertEqual(february.n, 2)
+
+    def test_explicit_base_for_namespace_package(self):
+        self.commit("2025-01-01T10:00:00Z", {
+            "code/python/ns/sub/a.py": "import ns.sub.b",
+            "code/python/ns/sub/b.py": "",
+        })
+        repo = Repository(
+            self.path, Directory("code/python/ns/sub"), DependencyStrategy.IMPORTS,
+            source_root=Path("code/python"),
+        )
+        report = analyze_propagation_cost(repo, "2025-01")
+        self.assertEqual((report.source_root, report.edges), ("code/python", 1))
+
+    def test_source_root_validates_selected_files_after_exclusions(self):
+        self.commit("2025-01-01T10:00:00Z", {"src/a.py": "", "tests/b.py": ""})
+        self.commit("2025-02-01T10:00:00Z", {"src_other/b.py": "import a"})
+        repo = Repository(
+            self.path, Scope.REPOSITORY, DependencyStrategy.IMPORTS, source_root="src"
+        )
+        self.assertEqual(read_snapshot(repo, "2025-01").excluded_tests, ("tests/b.py",))
+        with self.assertRaisesRegex(ValueError, "src_other/b.py.*outside source_root 'src'"):
+            read_snapshot(repo, "2025-02")
+        mixed = Repository(self.path, Scope.REPOSITORY, DependencyStrategy.IMPORTS)
+        report = analyze_propagation_cost(mixed, "2025-02")
+        self.assertIsNone(report.source_root)
+        self.assertEqual((report.n, report.edges), (2, 1))
+
+    def test_source_root_must_be_repository_relative(self):
+        for path in ("", "../src", "pkg/../lib", "/src", "C:/src"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "source_root"):
+                Repository(self.path, Scope.AUTO, DependencyStrategy.IMPORTS, source_root=path)
 
     def test_no_snapshot(self):
         self.commit("2025-01-01T10:00:00Z", {"tests/test_a.py": ""})

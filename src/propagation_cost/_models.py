@@ -3,7 +3,9 @@
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
+
+from ._paths import relative_path
 
 
 class Scope(Enum):
@@ -20,14 +22,10 @@ class Directory:
     path: Path | str
 
     def __post_init__(self) -> None:
-        if not isinstance(self.path, (str, Path)):
-            raise TypeError("Directory requires a string or Path")
-        root = PurePosixPath(str(self.path).replace("\\", "/"))
-        if not root.parts:
+        root = relative_path(self.path, "Directory")
+        if root == ".":
             raise ValueError("Use Scope.REPOSITORY to analyze the full repository")
-        if root.is_absolute() or PureWindowsPath(self.path).drive or ".." in root.parts:
-            raise ValueError("Directory must be relative to the repository root")
-        object.__setattr__(self, "path", str(root))
+        object.__setattr__(self, "path", root)
 
 
 class DependencyStrategy(Enum):
@@ -45,7 +43,7 @@ class SyntaxErrorStrategy(Enum):
 
 @dataclass(frozen=True)
 class Repository:
-    """A local Git repository with explicit scope and dependency rules."""
+    """A Git repository with a file selection and a base for Python module names."""
 
     path: Path | str
     scope: Scope | Directory
@@ -61,6 +59,7 @@ class Repository:
         "doc", "docs", "examples", "benchmarks", ".github", ".venv", "venv",
         "build", "dist", "__pycache__", "site-packages",
     )
+    source_root: Path | str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.scope, (Scope, Directory)):
@@ -69,6 +68,8 @@ class Repository:
             raise TypeError("dependency_strategy must be a DependencyStrategy")
         if not isinstance(self.on_syntax_error, SyntaxErrorStrategy):
             raise TypeError("on_syntax_error must be a SyntaxErrorStrategy")
+        if self.source_root is not None:
+            object.__setattr__(self, "source_root", relative_path(self.source_root, "source_root"))
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,7 @@ class Snapshot:
     sources: dict[str, bytes]
     excluded_tests: tuple[str, ...]
     excluded_other: tuple[str, ...]
+    source_root: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,7 @@ class PropagationCostReport:
     issues: tuple[ParseIssue, ...]
     excluded_tests: tuple[str, ...]
     excluded_other: tuple[str, ...]
+    source_root: str | None = None
 
     @property
     def n(self) -> int:

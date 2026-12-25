@@ -22,7 +22,7 @@ with the GitHub location of **this library** and run the following cell.
 This requires Git, network access and permission to install packages in the
 kernel environment. For reproducible runs, append `@<full-commit-SHA>` after
 `.git`. If network access is restricted, upload a built wheel and run
-`%pip install ./propagation_cost-0.1.0-py3-none-any.whl` instead.
+`%pip install ./propagation_cost-0.1.1-py3-none-any.whl` instead.
 
 ## Try it without a repository
 
@@ -117,14 +117,6 @@ them. The same reachability calculation works on any directed graph.
 | `Directory("src")` | Only files under the specified repository-relative directory |
 | `Scope.AUTO` | Automatically select a directory for this snapshot |
 
-```python
-package = Repository(
-    "target",
-    scope=Directory("src/my_package"),
-    dependency_strategy=DependencyStrategy.IMPORTS,
-)
-```
-
 `DependencyStrategy.IMPORTS` is the only built-in strategy at present.
 It records static Python imports, including those inside functions and
 conditionals. Dynamic imports and dependencies outside the selection are
@@ -147,9 +139,45 @@ For comparisons across months, keep the same explicit directory and
 exclusions. Automatic selection can change with the file layout. The
 library never expands the scope based on a coverage threshold.
 
+### Resolve imports in a nested package
+
+`scope` selects the files in the graph. The optional `source_root` sets the
+repository-relative directory from which Python module names are built.
+This example analyzes only the `datapipes` package in a local CHA clone.
+
+```python
+package = Repository(
+    "CHA",
+    scope=Directory("src/openCHA/datapipes"),
+    dependency_strategy=DependencyStrategy.IMPORTS,
+    source_root="src",
+)
+report = analyze_propagation_cost(package, "2026-11")
+```
+
+The file `src/openCHA/datapipes/memory.py` is indexed as
+`openCHA.datapipes.memory`. Imports of files outside `datapipes` add no
+nodes or edges. An explicit `source_root` must contain every selected file
+after exclusions, or the library raises `ValueError`. Use `source_root="."`
+to keep all path components, including a leading `src`.
+
+If you omit `source_root`, the library looks for an enclosing `src/` that
+is not itself a package. Otherwise it follows the chain of package
+`__init__.py` files in the selected commit, including parents outside the
+scope. Set the base explicitly for nonstandard layouts or namespace packages
+without package markers. For a whole repository mixing top-level files and
+a non-package `src/`, automatic mode strips `src/` only from files under it
+and reports `source_root=None`.
+
+To reproduce a snapshot's module names in memory, use
+`import_graph(snapshot.sources, source_root=snapshot.source_root)`.
+Both `import_graph` and `module_index` still accept `root` as a directory
+hint for automatic detection. Use only one of `root` and `source_root`.
+
 ### Inspect the result
 
 - `report.commit`, `report.committed_at` and `report.root_path` identify the snapshot and scope.
+- `report.source_root` and `snapshot.source_root` record the resolved import base.
 - `report.scope` records the requested scope, including `Scope.AUTO` when used.
   `report.dependency_strategy` records how the graph was built.
 - `report.graph` maps each file to its direct internal dependencies.
