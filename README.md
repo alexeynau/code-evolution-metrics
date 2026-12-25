@@ -16,7 +16,7 @@ In a hosted Jupyter notebook with an IPython kernel, replace `OWNER/REPO`
 with the GitHub location of **this library** and run the following cell.
 
 ```python
-%pip install "git+https://github.com/OWNER/REPO.git"
+%pip install "git+https://github.com/alexeynau/propogation_cost.git"
 ```
 
 This requires Git, network access and permission to install packages in the
