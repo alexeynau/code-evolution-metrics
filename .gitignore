@@ -1,0 +1,22 @@
+# Local study inputs, generated reports and repository clones
+/data/
+/results/
+/repos/
+*.csv
+
+# Packaging, virtual environments and caches
+/build/
+/dist/
+*.egg-info/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+.ipynb_checkpoints/
+
+# Local settings
+.env
+.DS_Store
