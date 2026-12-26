@@ -3,9 +3,9 @@ requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [project]
-name = "propagation-cost"
-version = "0.1.1"
-description = "Measure propagation cost from static Python imports in monthly Git snapshots."
+name = "code-evolution-metrics"
+version = "0.2.0"
+description = "Measure propagation cost and cross-module commits in Python repositories."
 readme = "README.md"
 requires-python = ">=3.11"
 
@@ -13,11 +13,11 @@ requires-python = ">=3.11"
 recovery = ["tree-sitter==0.25.2", "tree-sitter-python==0.25.0"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/propagation_cost"]
+packages = ["src/code_evolution_metrics"]
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "/src/propagation_cost",
+    "/src/code_evolution_metrics",
     "/tests",
     "/README.md",
     "/pyproject.toml",

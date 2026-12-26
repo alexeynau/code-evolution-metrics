@@ -1,4 +1,4 @@
-"""Read month-end snapshots without changing the working tree."""
+"""Shared Git operations, file filters and month-end snapshots."""
 
 import calendar
 import re
@@ -24,19 +24,35 @@ def _git(repo: Repository, *args: str, data: bytes = b"") -> bytes:
     return result.stdout
 
 
-def month_commit(repo: Repository, month: str) -> tuple[str, datetime]:
-    """Find the first commit on the first-parent chain at or before month-end UTC."""
+def _month_bounds(month: str) -> tuple[datetime, datetime]:
+    """Return the inclusive UTC bounds of a month at Git's second precision."""
     if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month):
         raise ValueError("Expected a month in YYYY-MM format, e.g. 2025-01")
     year, number = map(int, month.split("-"))
+    start = datetime(year, number, 1, tzinfo=timezone.utc)
     last_day = calendar.monthrange(year, number)[1]
-    cutoff = datetime(year, number, last_day, 23, 59, 59, tzinfo=timezone.utc)
+    return start, start.replace(day=last_day, hour=23, minute=59, second=59)
 
-    ref = repo.ref
+
+def _resolve_tip(repo: Repository, ref: str | None = None) -> str:
+    """Resolve an override, the configured ref, origin/HEAD or HEAD, in that order."""
+    if ref is None:
+        ref = repo.ref
     if ref is None:
         remote = _git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin/HEAD")
         ref = remote.decode().strip() or "HEAD"
     tip = _git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+    return tip.decode().strip()
+
+
+def _is_shallow(repo: Repository) -> bool:
+    return _git(repo, "rev-parse", "--is-shallow-repository").strip() == b"true"
+
+
+def month_commit(repo: Repository, month: str) -> tuple[str, datetime]:
+    """Find the first commit on the first-parent chain at or before month-end UTC."""
+    _, cutoff = _month_bounds(month)
+    tip = _resolve_tip(repo)
     line = _git(
         repo,
         "rev-list",
@@ -44,10 +60,10 @@ def month_commit(repo: Repository, month: str) -> tuple[str, datetime]:
         "--timestamp",
         "-1",
         "--before=" + cutoff.isoformat(),
-        tip.decode().strip(),
+        tip,
     ).decode().strip()
     if not line:
-        shallow = _git(repo, "rev-parse", "--is-shallow-repository").strip() == b"true"
+        shallow = _is_shallow(repo)
         hint = " This clone is shallow. Try a full clone." if shallow else ""
         raise NoSnapshotError(f"No commit available by the end of {month}.{hint}")
     epoch, commit = line.split()

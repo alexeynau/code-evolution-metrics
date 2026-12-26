@@ -51,7 +51,7 @@ def _recover_imports(data: bytes, path: str) -> list[ast.Import | ast.ImportFrom
         import tree_sitter_python
     except ImportError as exc:
         raise ImportRecoveryError(
-            f"{path}: install propagation-cost with the [recovery] extra to recover imports"
+            f"{path}: install code-evolution-metrics with the [recovery] extra to recover imports"
         ) from exc
     encoding, _ = tokenize.detect_encoding(BytesIO(data).readline)
     text = data.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")

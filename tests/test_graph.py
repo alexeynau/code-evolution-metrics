@@ -4,7 +4,7 @@ import unittest
 from importlib.util import find_spec
 from unittest.mock import patch
 
-from propagation_cost import (
+from code_evolution_metrics.propagation_cost import (
     ImportRecoveryError,
     NoSnapshotError,
     SyntaxErrorStrategy,
@@ -46,7 +46,7 @@ class GraphTests(unittest.TestCase):
         # Both routes from {a, b} reach {e, f}. Count each destination once.
         expected = (6 + 6 + 3 + 3 + 2 + 2 + 1) / 49
         self.assertEqual(propagation_cost_from_graph(graph), expected)
-        with patch("propagation_cost._graph._MASK_BITS", 1):
+        with patch("code_evolution_metrics._graph._MASK_BITS", 1):
             self.assertEqual(propagation_cost_from_graph(graph), expected)
 
     def test_all_three_vertex_graphs_match_independent_traversals(self):
