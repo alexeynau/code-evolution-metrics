@@ -1,6 +1,6 @@
 """Configuration, analysis results and exceptions."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -70,6 +70,18 @@ class Repository:
             raise TypeError("on_syntax_error must be a SyntaxErrorStrategy")
         if self.source_root is not None:
             object.__setattr__(self, "source_root", relative_path(self.source_root, "source_root"))
+
+
+RepoInput = Path | str | Repository
+
+
+def _as_repository(repo: RepoInput, ref: str | None = None) -> Repository:
+    """Apply the same path defaults and optional ref override to both metrics."""
+    if isinstance(repo, (str, Path)):
+        return Repository(repo, Scope.REPOSITORY, DependencyStrategy.IMPORTS, ref=ref)
+    if not isinstance(repo, Repository):
+        raise TypeError("repo must be a path or Repository")
+    return repo if ref is None else replace(repo, ref=ref)
 
 
 @dataclass(frozen=True)

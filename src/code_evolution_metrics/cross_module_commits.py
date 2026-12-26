@@ -10,10 +10,10 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
-from ._git import _exclude, _git, _is_shallow, _month_bounds, _resolve_tip
-from ._models import DependencyStrategy, Directory, Repository, Scope
+from ._git import _exclude, _git, _is_shallow, _month_range, _resolve_tip
+from ._models import Directory, NoSnapshotError, RepoInput, Repository, Scope, _as_repository
 
 __all__ = [
     "CrossModuleReport",
@@ -24,17 +24,12 @@ __all__ = [
     "summarize_commits",
 ]
 
-RepoInput = Path | str | Repository
 
-
-def _config(repo: RepoInput) -> Repository:
-    if isinstance(repo, (str, Path)):
-        return Repository(repo, Scope.REPOSITORY, DependencyStrategy.IMPORTS)
-    if not isinstance(repo, Repository):
-        raise TypeError("repo must be a path or Repository")
-    if repo.scope is Scope.AUTO:
+def _config(repo: RepoInput, ref: str | None = None) -> Repository:
+    config = _as_repository(repo, ref)
+    if config.scope is Scope.AUTO:
         raise ValueError("Commit history requires Scope.REPOSITORY or a fixed Directory")
-    return repo
+    return config
 
 
 @dataclass(frozen=True)
@@ -178,12 +173,15 @@ def _changes(repo: Repository, shas: list[str]) -> dict[str, set[str]]:
 
 
 def _iter_changes(
-    repo: Repository, lower: datetime, upper: datetime, ref: str | None
+    repo: Repository, lower: datetime, upper: datetime
 ) -> Iterator[tuple[str, set[str]]]:
     """Use committer time, all reachable branches, root commits and no merges."""
     if _is_shallow(repo):
         raise ValueError("Cross-module commits require a full Git history")
-    tip = _resolve_tip(repo, ref)
+    try:
+        tip = _resolve_tip(repo)
+    except NoSnapshotError:
+        return
     lines = _git(repo, "rev-list", "--timestamp", "--no-merges", tip)
     # Check every timestamp because committer times can be out of order.
     batch: dict[str, str] = {}
@@ -214,18 +212,10 @@ def analyze_cross_module_history(
     otherwise the old .py path. Git rename similarity threshold is 50%.
     Missing months have zero counts and an undefined share (None).
     """
-    config = _config(repo)
-    lower, _ = _month_bounds(start)
-    _, upper = _month_bounds(end)
-    if upper < lower:
-        raise ValueError("end precedes start")
-    months: dict[str, _Counts] = {}
-    for year in range(lower.year, upper.year + 1):
-        for number in range(1, 13):
-            key = f"{year:04d}-{number:02d}"
-            if start <= key <= end:
-                months[key] = _Counts()
-    for month, paths in _iter_changes(config, lower, upper, ref):
+    config = _config(repo, ref)
+    lower, upper, keys = _month_range(start, end)
+    months = {key: _Counts() for key in keys}
+    for month, paths in _iter_changes(config, lower, upper):
         months[month].add(paths, config)
     return {month: counts.report() for month, counts in months.items()}
 

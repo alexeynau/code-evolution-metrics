@@ -1,9 +1,17 @@
 """Measure propagation cost in Python repositories and in-memory graphs."""
 
 import warnings
+from dataclasses import replace
 from typing import assert_never
 
-from ._git import choose_root, month_commit, read_snapshot
+from ._git import (
+    _month_commits,
+    _month_range,
+    _read_snapshot_at,
+    choose_root,
+    month_commit,
+    read_snapshot,
+)
 from ._graph import _pair_count, dependency_matrix, propagation_cost_from_graph, reachable
 from ._imports import import_graph, module_index
 from ._models import (
@@ -13,10 +21,12 @@ from ._models import (
     NoSnapshotError,
     ParseIssue,
     PropagationCostReport,
+    RepoInput,
     Repository,
     Scope,
     Snapshot,
     SyntaxErrorStrategy,
+    _as_repository,
 )
 
 __all__ = [
@@ -31,6 +41,7 @@ __all__ = [
     "Snapshot",
     "SyntaxErrorStrategy",
     "analyze_propagation_cost",
+    "analyze_propagation_cost_history",
     "calculate_propagation_cost",
     "choose_root",
     "dependency_matrix",
@@ -43,9 +54,7 @@ __all__ = [
 ]
 
 
-def analyze_propagation_cost(repo: Repository, month: str) -> PropagationCostReport:
-    """Return the graph, propagation cost and diagnostics for a month-end snapshot."""
-    snapshot = read_snapshot(repo, month)
+def _analyze_snapshot(repo: Repository, snapshot: Snapshot) -> PropagationCostReport:
     issues: list[ParseIssue] = []
     match repo.dependency_strategy:
         case DependencyStrategy.IMPORTS:
@@ -59,7 +68,7 @@ def analyze_propagation_cost(repo: Repository, month: str) -> PropagationCostRep
             assert_never(unknown)
 
     return PropagationCostReport(
-        month=month,
+        month=snapshot.month,
         commit=snapshot.commit,
         committed_at=snapshot.committed_at,
         scope=repo.scope,
@@ -74,9 +83,57 @@ def analyze_propagation_cost(repo: Repository, month: str) -> PropagationCostRep
     )
 
 
-def calculate_propagation_cost(repo: Repository, month: str) -> float:
+def analyze_propagation_cost(
+    repo: RepoInput, month: str, *, ref: str | None = None
+) -> PropagationCostReport:
+    """Analyze one UTC month-end snapshot. Raise NoSnapshotError if unavailable."""
+    config = _as_repository(repo, ref)
+    return _analyze_snapshot(config, read_snapshot(config, month))
+
+
+def analyze_propagation_cost_history(
+    repo: RepoInput, start: str, end: str, *, ref: str | None = None
+) -> dict[str, PropagationCostReport | None]:
+    """Return a report for every UTC month from start through end, inclusive.
+
+    A path selects the full repository. A Repository supplies the scope and
+    import settings. A month without a commit by its end or without eligible
+    files maps to None. Invalid configuration, Git and parse errors propagate.
+    """
+    config = _as_repository(repo, ref)
+    _, _, months = _month_range(start, end)
+    commits = _month_commits(config, months)
+    history: dict[str, PropagationCostReport | None] = {}
+    previous_commit = None
+    previous = None
+    for month in months:
+        if month not in commits:
+            history[month] = None
+            continue
+        commit, timestamp = commits[month]
+        if commit != previous_commit:
+            previous_commit = commit
+            try:
+                snapshot = _read_snapshot_at(config, month, commit, timestamp)
+            except NoSnapshotError:
+                previous = None
+            else:
+                previous = _analyze_snapshot(config, snapshot)
+            history[month] = previous
+        elif previous is None:
+            history[month] = None
+        else:
+            # Quiet months share the calculation, but callers can edit each graph.
+            graph = {path: targets.copy() for path, targets in previous.graph.items()}
+            history[month] = replace(previous, month=month, graph=graph)
+    return history
+
+
+def calculate_propagation_cost(
+    repo: RepoInput, month: str, *, ref: str | None = None
+) -> float:
     """Return propagation cost at month-end UTC, warning on partial parses."""
-    result = analyze_propagation_cost(repo, month)
+    result = analyze_propagation_cost(repo, month, ref=ref)
     if result.issues:
         warnings.warn(
             f"Partially parsed {len(result.issues)} file(s). "

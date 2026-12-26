@@ -19,6 +19,7 @@ packages = ["src/code_evolution_metrics"]
 include = [
     "/src/code_evolution_metrics",
     "/tests",
+    "/docs/reference.md",
     "/README.md",
     "/pyproject.toml",
 ]

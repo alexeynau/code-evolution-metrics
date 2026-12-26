@@ -34,14 +34,35 @@ def _month_bounds(month: str) -> tuple[datetime, datetime]:
     return start, start.replace(day=last_day, hour=23, minute=59, second=59)
 
 
-def _resolve_tip(repo: Repository, ref: str | None = None) -> str:
-    """Resolve an override, the configured ref, origin/HEAD or HEAD, in that order."""
-    if ref is None:
-        ref = repo.ref
+def _month_range(start: str, end: str) -> tuple[datetime, datetime, list[str]]:
+    """Validate an inclusive interval and return its UTC bounds and ordered keys."""
+    lower, _ = _month_bounds(start)
+    _, upper = _month_bounds(end)
+    if upper < lower:
+        raise ValueError("end precedes start")
+    months = []
+    for year in range(lower.year, upper.year + 1):
+        for number in range(1, 13):
+            key = f"{year:04d}-{number:02d}"
+            if start <= key <= end:
+                months.append(key)
+    return lower, upper, months
+
+
+def _resolve_tip(repo: Repository) -> str:
+    """Resolve the configured ref, origin/HEAD or HEAD, in that order."""
+    ref = repo.ref
     if ref is None:
         remote = _git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin/HEAD")
         ref = remote.decode().strip() or "HEAD"
-    tip = _git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+    try:
+        tip = _git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+    except RuntimeError as exc:
+        # A freshly initialized repository has an unborn HEAD. Invalid refs
+        # and failures to read a nonempty repository must still surface.
+        if ref == "HEAD" and not _git(repo, "rev-list", "--all", "-1").strip():
+            raise NoSnapshotError("The repository has no commits") from exc
+        raise
     return tip.decode().strip()
 
 
@@ -68,6 +89,28 @@ def month_commit(repo: Repository, month: str) -> tuple[str, datetime]:
         raise NoSnapshotError(f"No commit available by the end of {month}.{hint}")
     epoch, commit = line.split()
     return commit, datetime.fromtimestamp(int(epoch), timezone.utc)
+
+
+def _month_commits(repo: Repository, months: list[str]) -> dict[str, tuple[str, datetime]]:
+    """Select all month-end commits with one walk from a single resolved tip."""
+    try:
+        tip = _resolve_tip(repo)
+    except NoSnapshotError:
+        return {}
+    lines = _git(repo, "rev-list", "--first-parent", "--timestamp", tip)
+    selected = {}
+    pending = len(months) - 1
+    for line in lines.splitlines():
+        epoch, oid = line.split()
+        timestamp = datetime.fromtimestamp(int(epoch), timezone.utc)
+        key = f"{timestamp.year:04d}-{timestamp.month:02d}"
+        # Walk in ancestry order. A parent can have a later clock than its child.
+        while pending >= 0 and key <= months[pending]:
+            selected[months[pending]] = (oid.decode("ascii"), timestamp)
+            pending -= 1
+        if pending < 0:
+            break
+    return selected
 
 
 def _tree(repo: Repository, commit: str) -> dict[str, str]:
@@ -134,7 +177,12 @@ def _detect_root(repo: Repository, blobs: dict[str, str]) -> str:
 
 def read_snapshot(repo: Repository, month: str) -> Snapshot:
     """Read tracked sources directly from Git without a checkout."""
-    commit, timestamp = month_commit(repo, month)
+    return _read_snapshot_at(repo, month, *month_commit(repo, month))
+
+
+def _read_snapshot_at(
+    repo: Repository, month: str, commit: str, timestamp: datetime
+) -> Snapshot:
     blobs = _tree(repo, commit)
     root = choose_root(repo, blobs)
     prefix = "" if root == "." else root + "/"
