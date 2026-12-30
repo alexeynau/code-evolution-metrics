@@ -34,6 +34,17 @@ class DependencyStrategy(Enum):
     IMPORTS = "imports"
 
 
+class ModuleConflict(Enum):
+    """How to handle sibling x.py and x/__init__.py in the same directory."""
+
+    RAISE = "raise"
+    PREFER_PACKAGE = "prefer_package"
+
+
+class AmbiguousModuleError(ValueError):
+    """Multiple files claim a name and the chosen policy cannot resolve it."""
+
+
 class SyntaxErrorStrategy(Enum):
     """Select how the parser handles invalid Python source."""
 
@@ -60,6 +71,7 @@ class Repository:
         "build", "dist", "__pycache__", "site-packages",
     )
     source_root: Path | str | None = None
+    module_conflict: ModuleConflict = ModuleConflict.RAISE
 
     def __post_init__(self) -> None:
         if not isinstance(self.scope, (Scope, Directory)):
@@ -68,6 +80,8 @@ class Repository:
             raise TypeError("dependency_strategy must be a DependencyStrategy")
         if not isinstance(self.on_syntax_error, SyntaxErrorStrategy):
             raise TypeError("on_syntax_error must be a SyntaxErrorStrategy")
+        if not isinstance(self.module_conflict, ModuleConflict):
+            raise TypeError("module_conflict must be a ModuleConflict")
         if self.source_root is not None:
             object.__setattr__(self, "source_root", relative_path(self.source_root, "source_root"))
 
@@ -124,6 +138,7 @@ class PropagationCostReport:
     excluded_tests: tuple[str, ...]
     excluded_other: tuple[str, ...]
     source_root: str | None = None
+    shadowed_files: tuple[str, ...] = ()
 
     @property
     def n(self) -> int:

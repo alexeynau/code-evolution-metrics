@@ -2,8 +2,10 @@
 
 from . import cross_module_commits, propagation_cost
 from ._models import (
+    AmbiguousModuleError,
     DependencyStrategy,
     Directory,
+    ModuleConflict,
     NoSnapshotError,
     Repository,
     Scope,
@@ -14,6 +16,7 @@ from .cross_module_commits import (
     analyze_cross_module_commits,
     analyze_cross_module_history,
     calculate_cross_module_share,
+    summarize_commits,
 )
 from .propagation_cost import (
     PropagationCostReport,
@@ -22,11 +25,14 @@ from .propagation_cost import (
     calculate_propagation_cost,
     propagation_cost_from_graph,
 )
+from .utils import check_recovery, is_source_path, without_vendor
 
 __all__ = [
+    "AmbiguousModuleError",
     "CrossModuleReport",
     "DependencyStrategy",
     "Directory",
+    "ModuleConflict",
     "NoSnapshotError",
     "PropagationCostReport",
     "Repository",
@@ -38,7 +44,11 @@ __all__ = [
     "analyze_propagation_cost_history",
     "calculate_cross_module_share",
     "calculate_propagation_cost",
+    "check_recovery",
     "cross_module_commits",
+    "is_source_path",
     "propagation_cost",
     "propagation_cost_from_graph",
+    "summarize_commits",
+    "without_vendor",
 ]

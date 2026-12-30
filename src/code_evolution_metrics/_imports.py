@@ -7,7 +7,13 @@ from importlib.util import resolve_name
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 
-from ._models import ImportRecoveryError, ParseIssue, SyntaxErrorStrategy
+from ._models import (
+    AmbiguousModuleError,
+    ImportRecoveryError,
+    ModuleConflict,
+    ParseIssue,
+    SyntaxErrorStrategy,
+)
 from ._paths import infer_source_root, relative_path, validate_source_root
 
 
@@ -16,11 +22,24 @@ def module_index(
     root: str | None = None,
     *,
     source_root: Path | str | None = None,
+    module_conflict: ModuleConflict = ModuleConflict.RAISE,
 ) -> dict[str, str]:
     """Map qualified names to files. Use source_root for an exact import base.
 
     The legacy root argument is a directory hint for automatic detection.
     """
+    return _index(sources, root, source_root, module_conflict)[0]
+
+
+def _index(
+    sources: dict[str, bytes],
+    root: str | None,
+    source_root: Path | str | None,
+    policy: ModuleConflict,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """One target per import name, but a package context for every file."""
+    if not isinstance(policy, ModuleConflict):
+        raise TypeError("module_conflict must be a ModuleConflict")
     if source_root is not None:
         if root is not None:
             raise ValueError("Pass either root or source_root, not both")
@@ -29,7 +48,8 @@ def module_index(
     else:
         base = infer_source_root(root or ".", sources, sources)
     directory = PurePosixPath(base or ".")
-    modules = {}
+    modules: dict[str, str] = {}
+    names: dict[str, str] = {}
     for path in sources:
         relative = PurePosixPath(path).relative_to(directory)
         parts = relative.with_suffix("").parts
@@ -38,17 +58,26 @@ def module_index(
         if parts and parts[-1] == "__init__":
             parts = parts[:-1]
         name = ".".join(parts)
+        names[path] = name
         if name in modules:
-            raise ValueError(f"Ambiguous module {name!r}: {modules[name]} and {path}")
+            other = modules[name]
+            if policy is ModuleConflict.PREFER_PACKAGE:
+                # Match physical siblings only, never a collision across source bases.
+                if path == other.removesuffix(".py") + "/__init__.py":
+                    modules[name] = path
+                    continue
+                if other == path.removesuffix(".py") + "/__init__.py":
+                    continue
+            raise AmbiguousModuleError(f"Ambiguous module {name!r}: {other} and {path}")
         modules[name] = path
-    return modules
+    return modules, names
 
 
 def _recover_imports(data: bytes, path: str) -> list[ast.Import | ast.ImportFrom]:
     """Extract complete imports and reject damaged import statements."""
     try:
-        from tree_sitter import Language, Parser
         import tree_sitter_python
+        from tree_sitter import Language, Parser
     except ImportError as exc:
         raise ImportRecoveryError(
             f"{path}: install code-evolution-metrics with the [recovery] extra to recover imports"
@@ -104,14 +133,18 @@ def import_graph(
     source_root: Path | str | None = None,
     on_syntax_error: SyntaxErrorStrategy = SyntaxErrorStrategy.RAISE,
     issues: list[ParseIssue] | None = None,
+    module_conflict: ModuleConflict = ModuleConflict.RAISE,
+    shadowed_files: list[str] | None = None,
 ) -> dict[str, set[str]]:
     """Build edges within sources, resolving module names relative to source_root."""
     if not isinstance(on_syntax_error, SyntaxErrorStrategy):
         raise TypeError("on_syntax_error must be a SyntaxErrorStrategy")
     log = issues if issues is not None else []
-    modules = module_index(sources, root, source_root=source_root)
+    modules, names = _index(sources, root, source_root, module_conflict)
+    if shadowed_files is not None:
+        shadowed_files.extend(sorted(set(names).difference(modules.values())))
     graph = {path: set() for path in sorted(sources)}
-    for module, path in modules.items():
+    for path, module in names.items():
         package = module if PurePosixPath(path).name == "__init__.py" else module.rpartition(".")[0]
         targets = set()
         for node in _imports(sources[path], path, on_syntax_error, log):
