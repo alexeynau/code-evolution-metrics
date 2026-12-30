@@ -56,6 +56,7 @@ __all__ = [
 
 def _analyze_snapshot(repo: Repository, snapshot: Snapshot) -> PropagationCostReport:
     issues: list[ParseIssue] = []
+    shadowed: list[str] = []
     match repo.dependency_strategy:
         case DependencyStrategy.IMPORTS:
             graph = import_graph(
@@ -63,6 +64,8 @@ def _analyze_snapshot(repo: Repository, snapshot: Snapshot) -> PropagationCostRe
                 source_root=snapshot.source_root,
                 on_syntax_error=repo.on_syntax_error,
                 issues=issues,
+                module_conflict=repo.module_conflict,
+                shadowed_files=shadowed,
             )
         case _ as unknown:
             assert_never(unknown)
@@ -78,6 +81,7 @@ def _analyze_snapshot(repo: Repository, snapshot: Snapshot) -> PropagationCostRe
         graph=graph,
         pairs=_pair_count(graph),
         issues=tuple(issues),
+        shadowed_files=tuple(shadowed),
         excluded_tests=snapshot.excluded_tests,
         excluded_other=snapshot.excluded_other,
     )

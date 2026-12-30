@@ -11,7 +11,7 @@ checking out historical revisions or running project code.
 ## Install
 
 Use Python 3.11+, Git and a full clone of the project under study.
-The history examples require version 0.3.0 or later. In Jupyter, run
+For the APIs below, use version 0.3.0 or later. In Jupyter, run
 
 ```python
 %pip install "git+https://github.com/alexeynau/code-evolution-metrics.git"
@@ -70,5 +70,10 @@ commits occurred and all stayed within individual directories.
 
 For reproducible studies, pin the library revision with `@<SHA>` after
 `.git` and pass the same project tip via `ref=` to both metrics.
+
+For multiple repositories, use the [repository pipeline](docs/pipeline-0.3.md)
+on Linux or macOS. It saves graphs by commit and resumes interrupted runs.
+If your notebook already has commit data, pass `include_commits=False` and
+use `summarize_commits` on your own groups of changed paths.
 
 [Metric reference](docs/reference.md) · [Scope and source_root](docs/reference.md#scope-source_root-and-src) · [Development](docs/reference.md#development)

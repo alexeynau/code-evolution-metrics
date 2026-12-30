@@ -23,8 +23,8 @@ def dependency_matrix(graph: dict[str, set[str]], *, transitive: bool) -> list[b
     """Return the direct or transitive dependency matrix in graph iteration order."""
     index = {name: i for i, name in enumerate(graph)}
     rows = []
-    for name in graph:
-        targets = reachable(graph, name) if transitive else graph[name]
+    for name, direct in graph.items():
+        targets = reachable(graph, name) if transitive else direct
         row = bytearray(len(index))
         for target in targets:
             row[index[target]] = 1
@@ -36,11 +36,11 @@ def _finish_order(reverse: dict[str, list[str]]) -> list[str]:
     """Return DFS postorder without recursing on long dependency chains."""
     seen = set()
     order = []
-    for start in reverse:
+    for start, predecessors in reverse.items():
         if start in seen:
             continue
         seen.add(start)
-        stack = [(start, iter(reverse[start]))]
+        stack = [(start, iter(predecessors))]
         while stack:
             node, neighbors = stack[-1]
             for other in neighbors:

@@ -4,7 +4,7 @@ import calendar
 import re
 import subprocess
 import tomllib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from io import BytesIO
 from pathlib import Path
@@ -17,7 +17,7 @@ from ._paths import infer_source_root, validate_source_root
 def _git(repo: Repository, *args: str, data: bytes = b"") -> bytes:
     path = Path(repo.path).expanduser().resolve()
     result = subprocess.run(
-        ["git", "-C", str(path), *args], input=data, capture_output=True
+        ["git", "-C", str(path), *args], input=data, capture_output=True, check=False
     )
     if result.returncode:
         raise RuntimeError(result.stderr.decode(errors="replace").strip())
@@ -29,7 +29,7 @@ def _month_bounds(month: str) -> tuple[datetime, datetime]:
     if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month):
         raise ValueError("Expected a month in YYYY-MM format, e.g. 2025-01")
     year, number = map(int, month.split("-"))
-    start = datetime(year, number, 1, tzinfo=timezone.utc)
+    start = datetime(year, number, 1, tzinfo=UTC)
     last_day = calendar.monthrange(year, number)[1]
     return start, start.replace(day=last_day, hour=23, minute=59, second=59)
 
@@ -88,7 +88,7 @@ def month_commit(repo: Repository, month: str) -> tuple[str, datetime]:
         hint = " This clone is shallow. Try a full clone." if shallow else ""
         raise NoSnapshotError(f"No commit available by the end of {month}.{hint}")
     epoch, commit = line.split()
-    return commit, datetime.fromtimestamp(int(epoch), timezone.utc)
+    return commit, datetime.fromtimestamp(int(epoch), UTC)
 
 
 def _month_commits(repo: Repository, months: list[str]) -> dict[str, tuple[str, datetime]]:
@@ -102,7 +102,7 @@ def _month_commits(repo: Repository, months: list[str]) -> dict[str, tuple[str, 
     pending = len(months) - 1
     for line in lines.splitlines():
         epoch, oid = line.split()
-        timestamp = datetime.fromtimestamp(int(epoch), timezone.utc)
+        timestamp = datetime.fromtimestamp(int(epoch), UTC)
         key = f"{timestamp.year:04d}-{timestamp.month:02d}"
         # Walk in ancestry order. A parent can have a later clock than its child.
         while pending >= 0 and key <= months[pending]:

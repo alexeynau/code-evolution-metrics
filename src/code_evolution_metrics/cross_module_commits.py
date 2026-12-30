@@ -12,8 +12,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
-from ._git import _exclude, _git, _is_shallow, _month_range, _resolve_tip
-from ._models import Directory, NoSnapshotError, RepoInput, Repository, Scope, _as_repository
+from ._git import _git, _is_shallow, _month_range, _resolve_tip
+from ._models import (
+    NoSnapshotError,
+    RepoInput,
+    Repository,
+    Scope,
+    _as_repository,
+)
+from .utils import is_source_path
 
 __all__ = [
     "CrossModuleReport",
@@ -87,11 +94,7 @@ class _Counts:
     levels: Counter[int] = field(default_factory=Counter)
 
     def add(self, paths: Iterable[str], repo: Repository) -> None:
-        prefix = f"{repo.scope.path}/" if isinstance(repo.scope, Directory) else ""
-        files = {
-            path for path in paths
-            if path.startswith(prefix) and path.endswith(".py") and not _exclude(repo, path)
-        }
+        files = {path for path in paths if is_source_path(path, repo=repo)}
         if not files:
             return
         self.eligible += 1

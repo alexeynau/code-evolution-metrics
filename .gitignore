@@ -2,6 +2,7 @@
 /data/
 /results/
 /repos/
+/cache/
 *.csv
 
 # Packaging, virtual environments and caches

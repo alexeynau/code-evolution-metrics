@@ -179,6 +179,16 @@ For a snapshot obtained from `read_snapshot`, use
 Both `import_graph` and `module_index` accept the legacy `root` hint for
 automatic detection. Pass only one of `root` and `source_root`.
 
+### Duplicate module names
+
+By default, two files with the same import name raise
+`AmbiguousModuleError` (a subclass of `ValueError`). Set
+`module_conflict=ModuleConflict.PREFER_PACKAGE` on `Repository`,
+`import_graph` or `module_index` to resolve imports of `x` to
+`x/__init__.py` when its sibling `x.py` also exists. Both files contribute
+to the denominator and keep their outgoing imports. A report lists the
+shadowed paths in `shadowed_files`. Other collisions still raise.
+
 ### Syntax errors
 
 The default `SyntaxErrorStrategy.RAISE` propagates the first Python
@@ -249,7 +259,7 @@ A parent and a subdirectory count as distinct modules. For example,
 on groups of rename-resolved paths without accessing Git.
 
 ```python
-from code_evolution_metrics.cross_module_commits import summarize_commits
+from code_evolution_metrics import summarize_commits
 
 summary = summarize_commits([
     ["src/app/a.py", "src/app/b.py"],
@@ -284,8 +294,9 @@ and use `%pip install ./code_evolution_metrics-0.3.0-py3-none-any.whl`.
 The base package has no third-party runtime dependencies. Git is only
 required for repository analysis.
 
-Version 0.3.0 adds propagation cost history and accepts local paths and
-`ref=` in both modules. Existing single-month calls still work.
+Compared with `v0.2.0-alpha1`, version 0.3.0 adds propagation cost history,
+local paths and `ref=` in both modules, plus a [repository pipeline](pipeline-0.3.md).
+Existing single-month calls still work.
 
 **Migrating from 0.1.x** — The distribution is now `code-evolution-metrics`
 and the Python package is `code_evolution_metrics`. Replace
@@ -299,8 +310,12 @@ in the same environment.
 From a virtual environment in the library checkout, run
 
 ```bash
-python -m pip install -e ".[recovery]"
-python -m unittest discover -s tests -v
+python -m pip install -e ".[test]"
+python -m pytest -q
+python -m pip install -e ".[test,recovery]"
+python -m pytest -q
 ```
 
-The tests use temporary local Git repositories and require no network access.
+Tests use local Git fixtures and require no network access.
+`python -m unittest discover -s tests -v` runs the original metric suite.
+Use pytest for the full suite including the pipeline.
