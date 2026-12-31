@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "code-evolution-metrics"
-version = "0.3.0"
+version = "0.4.0"
 description = "Measure propagation cost and cross-module commits in Python repositories."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -24,7 +24,9 @@ include = [
     "/src/code_evolution_metrics",
     "/tests",
     "/docs/reference.md",
+    "/docs/import-resolution.md",
     "/docs/pipeline-0.3.md",
+    "/docs/pipeline.md",
     "/examples/monthly_pipeline.py",
     "/CHANGELOG.md",
     "/README.md",

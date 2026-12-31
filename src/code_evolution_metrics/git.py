@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 from ._git import _is_shallow, _month_commits, _month_range, _resolve_tip
 from ._models import RepoInput, _as_repository
+from ._resources import git_options
 
 __all__ = ["MonthPlan", "branch_name", "clone_github", "plan_months"]
 
@@ -64,6 +65,7 @@ def clone_github(
             capture_output=True,
             check=True,
             timeout=timeout,
+            **git_options(),
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         )
         yield path

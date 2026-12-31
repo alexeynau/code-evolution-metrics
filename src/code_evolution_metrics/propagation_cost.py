@@ -18,13 +18,16 @@ from ._models import (
     DependencyStrategy,
     Directory,
     ImportRecoveryError,
+    ImportResolution,
     NoSnapshotError,
     ParseIssue,
     PropagationCostReport,
     RepoInput,
     Repository,
+    RootPolicy,
     Scope,
     Snapshot,
+    SourceRoot,
     SyntaxErrorStrategy,
     _as_repository,
 )
@@ -33,12 +36,15 @@ __all__ = [
     "DependencyStrategy",
     "Directory",
     "ImportRecoveryError",
+    "ImportResolution",
     "NoSnapshotError",
     "ParseIssue",
     "PropagationCostReport",
     "Repository",
+    "RootPolicy",
     "Scope",
     "Snapshot",
+    "SourceRoot",
     "SyntaxErrorStrategy",
     "analyze_propagation_cost",
     "analyze_propagation_cost_history",
@@ -57,11 +63,13 @@ __all__ = [
 def _analyze_snapshot(repo: Repository, snapshot: Snapshot) -> PropagationCostReport:
     issues: list[ParseIssue] = []
     shadowed: list[str] = []
+    diagnostics: list[ImportResolution] = []
     match repo.dependency_strategy:
         case DependencyStrategy.IMPORTS:
             graph = import_graph(
                 snapshot.sources,
-                source_root=snapshot.source_root,
+                source_roots=snapshot.source_roots,
+                diagnostics=diagnostics,
                 on_syntax_error=repo.on_syntax_error,
                 issues=issues,
                 module_conflict=repo.module_conflict,
@@ -82,6 +90,12 @@ def _analyze_snapshot(repo: Repository, snapshot: Snapshot) -> PropagationCostRe
         pairs=_pair_count(graph),
         issues=tuple(issues),
         shadowed_files=tuple(shadowed),
+        resolution=replace(
+            diagnostics[0],
+            reason=snapshot.root_reason,
+            warnings=snapshot.root_warnings,
+            ambiguous=bool(snapshot.root_warnings) or diagnostics[0].ambiguous,
+        ),
         excluded_tests=snapshot.excluded_tests,
         excluded_other=snapshot.excluded_other,
     )
@@ -133,9 +147,7 @@ def analyze_propagation_cost_history(
     return history
 
 
-def calculate_propagation_cost(
-    repo: RepoInput, month: str, *, ref: str | None = None
-) -> float:
+def calculate_propagation_cost(repo: RepoInput, month: str, *, ref: str | None = None) -> float:
     """Return propagation cost at month-end UTC, warning on partial parses."""
     result = analyze_propagation_cost(repo, month, ref=ref)
     if result.issues:

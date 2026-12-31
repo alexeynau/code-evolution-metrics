@@ -11,7 +11,9 @@ checking out historical revisions or running project code.
 ## Install
 
 Use Python 3.11+, Git and a full clone of the project under study.
-For the APIs below, use version 0.3.0 or later. In Jupyter, run
+To try 0.4.0 before publication, upload the wheel to Jupyter and run
+`%pip install ./code_evolution_metrics-0.4.0-py3-none-any.whl`.
+To install the current default branch from Git instead, run
 
 ```python
 %pip install "git+https://github.com/alexeynau/code-evolution-metrics.git"
@@ -71,7 +73,11 @@ commits occurred and all stayed within individual directories.
 For reproducible studies, pin the library revision with `@<SHA>` after
 `.git` and pass the same project tip via `ref=` to both metrics.
 
-For multiple repositories, use the [repository pipeline](docs/pipeline-0.3.md)
+Version 0.4.0 reads import mappings from each commit. See
+[import resolution and migration](docs/import-resolution.md) for multiple
+source directories, diagnostics and the 0.3.0 compatibility mode.
+
+For multiple repositories, use the [repository pipeline](docs/pipeline.md)
 on Linux or macOS. It saves graphs by commit and resumes interrupted runs.
 If your notebook already has commit data, pass `include_commits=False` and
 use `summarize_commits` on your own groups of changed paths.

@@ -3,7 +3,6 @@
 import json
 import platform
 import re
-import sys
 from contextlib import nullcontext
 from dataclasses import asdict, replace
 from datetime import datetime
@@ -18,9 +17,12 @@ from ._models import (
     ModuleConflict,
     NoSnapshotError,
     Repository,
+    RootPolicy,
     Scope,
+    SourceRoot,
     SyntaxErrorStrategy,
 )
+from ._resources import configure_limits, worker_peaks
 from .cache import (
     _OID,
     SCHEMA,
@@ -48,12 +50,16 @@ def _repo(conf: dict, path: Path) -> Repository:
         test_files=tuple(conf["test_files"]),
         exclude_dirs=tuple(conf["exclude_dirs"]),
         source_root=conf["source_root"],
+        root_policy=RootPolicy(conf["root_policy"]),
+        source_roots=tuple(SourceRoot(*r) for r in conf["source_roots"]),
         module_conflict=ModuleConflict(conf["module_conflict"]),
     )
 
 
 def _message(exc: Exception) -> dict:
     desc = getattr(exc, "stderr", None) or str(exc) or type(exc).__name__
+    if isinstance(exc, MemoryError):
+        desc = "Python could not allocate memory. Check the worker address-space limit and host capacity."
     if isinstance(desc, bytes):
         desc = desc.decode(errors="replace")
     desc = re.sub(r"https?://\S+", "[URL]", desc)
@@ -71,11 +77,12 @@ def _analyze(config: Repository, month: str, oid: str, ts: str) -> dict:
         return {"status": "empty"}
     except (ValueError, SyntaxError, RecursionError) as exc:
         # File or resolution errors are local to the revision. I/O errors are not.
-        return {"status": "error", **_message(exc)}
+        return {"status": "error", "stage": "snapshot", **_message(exc)}
 
 
 def _summary(rec: dict) -> dict:
     n = len(rec.get("nodes", ()))
+    resolution = rec.get("resolution", {})
     return {
         "pc_status": rec["status"],
         "snapshot_sha": rec["sha"],
@@ -87,6 +94,14 @@ def _summary(rec: dict) -> dict:
         "shadowed_count": len(rec["shadowed_files"]) if n else None,
         "root_path": rec.get("root_path"),
         "source_root": rec.get("source_root"),
+        "source_roots": resolution.get("roots"),
+        "root_reason": resolution.get("reason"),
+        "root_ambiguous": True
+        if rec.get("error_type") == "ambiguous_module"
+        else resolution.get("ambiguous"),
+        "resolved_imports": resolution.get("resolved_imports"),
+        "suspicious_imports": resolution.get("suspicious_imports"),
+        "stage": rec.get("stage"),
         "error_type": rec.get("error_type"),
         "detail": rec.get("detail"),
     }
@@ -165,6 +180,10 @@ def _load_changes(path: Path, plan: dict) -> dict:
 
 
 def _run(job: dict, tmp: Path) -> dict:
+    def stage(name: str) -> None:
+        (tmp / "stage").write_text(name, encoding="ascii")
+
+    stage("preflight")
     spec = job["settings"]
     conf = spec["config"]
     recovery = conf["on_syntax_error"] == "recover"
@@ -173,11 +192,12 @@ def _run(job: dict, tmp: Path) -> dict:
     settings = dict(
         spec,
         schema=SCHEMA,
-        algorithm="cem-0.3.0-2",
+        algorithm="cem-0.4.0-1",
         python=platform.python_version(),
         parsers={p: version(p) for p in ("tree-sitter", "tree-sitter-python")} if recovery else {},
     )
     cache = GraphCache(Path(job["cache"]), job["key"], job["reserve"])
+    stage("cache")
     cache._init(settings)
     plan_file = cache.directory / "plan.json.gz"
     changes_file = cache.directory / "commits.json.gz"
@@ -204,7 +224,10 @@ def _run(job: dict, tmp: Path) -> dict:
             if spec["github"]
             else nullcontext(Path(spec["path"]))
         )
+        if spec["github"]:
+            stage("clone")
         with source as path:
+            stage("plan")
             repo = _repo(conf, path)
             if plan is None:
                 plan = _plan(repo, settings)
@@ -215,6 +238,7 @@ def _run(job: dict, tmp: Path) -> dict:
                 _git(repo, "cat-file", "-e", plan["tip"] + "^{commit}")
             repo = replace(repo, ref=plan["tip"])
             if spec["include_commits"] and not changes:
+                stage("commits")
                 reports = analyze_cross_module_history(repo, spec["start"], spec["end"])
                 changes = {m: _commit_summary(r) for m, r in reports.items()}
                 _write(changes_file, {"tip": plan["tip"], "months": changes}, cache.reserve_bytes)
@@ -222,7 +246,11 @@ def _run(job: dict, tmp: Path) -> dict:
                 if target is None or target[0] in summaries:
                     continue
                 oid, ts = target
-                cache._save(oid, _analyze(repo, month, oid, ts))
+                stage("snapshot")
+                record = _analyze(repo, month, oid, ts)
+                stage("cache")
+                cache._save(oid, record)
+                del record
                 summaries[oid] = _summary(cache.record(oid))
     rows = []
     for month, target in plan["targets"].items():
@@ -230,6 +258,7 @@ def _run(job: dict, tmp: Path) -> dict:
         rows.append(
             dict(key=job["key"], month=month, tip=plan["tip"], **changes.get(month, {}), **pc)
         )
+    stage("export")
     _write(cache.directory / "monthly.json.gz", rows, cache.reserve_bytes)
     return {
         "status": "with_errors" if any(r["pc_status"] == "error" for r in rows) else "complete",
@@ -241,24 +270,16 @@ def _run(job: dict, tmp: Path) -> dict:
 def main() -> None:
     base = Path.cwd()
     job = json.loads((base / "task.json").read_text(encoding="utf-8"))
+    limits = {}
     try:
-        if job["memory_mib"] is not None:
-            import resource
-
-            soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-            cap = job["memory_mib"] * 2**20
-            if soft != resource.RLIM_INFINITY:
-                cap = min(cap, soft)
-            resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
+        (base / "stage").write_text("limits")
+        limits = configure_limits(job["memory_mib"], job["git_memory_mib"])
+        (base / "limits.json").write_text(json.dumps(limits))
         result = _run(job, base)
     except Exception as exc:  # noqa: BLE001 - report any project failure to the supervisor
         result = {"status": "failed", **_message(exc)}
-    if sys.platform.startswith("linux") or sys.platform == "darwin":
-        import resource
-
-        unit = 1024 if sys.platform == "darwin" else 1
-        result["peak_kib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // unit
-        result["git_peak_kib"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // unit
+    result.update(limits)
+    result.update(worker_peaks())
     (base / "out.json").write_text(json.dumps(result), encoding="utf-8")
 
 
