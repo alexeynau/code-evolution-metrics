@@ -14,7 +14,7 @@ from typing import Any
 from ._models import PropagationCostReport
 
 __all__ = ["CacheMismatch", "GraphCache"]
-SCHEMA = 2
+SCHEMA = 3
 _OID = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 _INVALID_RECORD = (
     gzip.BadGzipFile,
@@ -85,6 +85,7 @@ def _encode(report: PropagationCostReport) -> dict:
         "excluded_tests": len(report.excluded_tests),
         "excluded_other": len(report.excluded_other),
         "source_root": report.source_root,
+        "resolution": asdict(report.resolution),
         "root_path": report.root_path,
         "committed_at": report.committed_at.isoformat(),
     }
@@ -101,6 +102,24 @@ def _validate(record: dict, sha: str) -> None:
         return
     if record["status"] not in ("ok", "partial"):
         raise ValueError("Unknown record status")
+    resolution = record["resolution"]
+    if (
+        not isinstance(resolution["ambiguous"], bool)
+        or not isinstance(resolution["reason"], str)
+        or not isinstance(resolution["roots"], (list, tuple))
+        or not resolution["roots"]
+        or any(
+            not isinstance(root[key], str)
+            for root in resolution["roots"]
+            for key in ("path", "package")
+        )
+        or any(
+            type(resolution[k]) is not int or resolution[k] < 0
+            for k in ("resolved_imports", "suspicious_imports")
+        )
+        or any(not isinstance(resolution[k], (tuple, list)) for k in ("examples", "warnings"))
+    ):
+        raise ValueError("Invalid import diagnostics")
     nodes = record["nodes"]
     n = len(nodes)
     if (

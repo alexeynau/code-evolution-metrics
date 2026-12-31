@@ -3,6 +3,7 @@
 /results/
 /repos/
 /cache/
+/cem-0-2/
 *.csv
 
 # Packaging, virtual environments and caches

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from ._git import _month_range
 from ._models import Directory, RepoInput, Scope, SyntaxErrorStrategy, _as_repository
+from ._resources import sample_git
 from .cache import GraphCache, _read, _write
 from .git import _validate_github, branch_name
 from .utils import check_recovery
@@ -53,6 +54,8 @@ class Project:
                 "ref": r.ref,
                 "dependency_strategy": r.dependency_strategy.value,
                 "source_root": str(r.source_root) if r.source_root is not None else None,
+                "root_policy": r.root_policy.value,
+                "source_roots": [[str(item.path), item.package] for item in r.source_roots],
                 "on_syntax_error": r.on_syntax_error.value,
                 "module_conflict": r.module_conflict.value,
                 "test_dirs": list(r.test_dirs),
@@ -73,11 +76,18 @@ class Limits:
     max_temp_bytes: int = 2 * 2**30
     max_cache_bytes: int | None = None
     temp_dir: Path | None = None
+    git_memory_mib: int | None = None
 
     def __post_init__(self) -> None:
-        for name in ("workers", "memory_mib", "max_temp_bytes", "max_cache_bytes"):
+        for name in (
+            "workers",
+            "memory_mib",
+            "git_memory_mib",
+            "max_temp_bytes",
+            "max_cache_bytes",
+        ):
             value = getattr(self, name)
-            if value is None and name in ("memory_mib", "max_cache_bytes"):
+            if value is None and name in ("memory_mib", "git_memory_mib", "max_cache_bytes"):
                 continue
             if type(value) is not int or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
@@ -88,7 +98,7 @@ class Limits:
             or self.min_free_bytes < 0
         ):
             raise ValueError("Invalid timeout or disk reserve")
-        if self.memory_mib is not None and not sys.platform.startswith("linux"):
+        if (self.memory_mib or self.git_memory_mib) and not sys.platform.startswith("linux"):
             raise ValueError("memory_mib is supported only on Linux")
 
 
@@ -105,6 +115,11 @@ class ProjectResult:
     temp_peak_bytes: int = 0
     error_type: str | None = None
     detail: str | None = None
+    stage: str | None = None
+    python_limit_bytes: int | None = None
+    git_limit_bytes: int | None = None
+    requested_memory_mib: int | None = None
+    requested_git_memory_mib: int | None = None
 
     def rows(self) -> list[dict]:
         """Load summaries lazily. Failed runs never silently return an old export."""
@@ -124,6 +139,7 @@ class _Active:
     proc: subprocess.Popen
     started: float
     temp_peak: int = 0
+    git_peak: int | None = None
 
 
 def _bytes(path: Path) -> int:
@@ -193,8 +209,19 @@ def _finish(a: _Active, reason: str | None = None) -> ProjectResult:
             "error_type": "worker_exit",
             "detail": f"Worker exit {a.proc.returncode}",
         }
+    if sys.platform.startswith("linux"):
+        outcome["git_peak_kib"] = a.git_peak
+    task = json.loads((a.path / "task.json").read_text(encoding="utf-8"))
+    if outcome["status"] == "failed":
+        with contextlib.suppress(OSError, ValueError):
+            outcome["stage"] = (a.path / "stage").read_text().strip() or "startup"
+        outcome.setdefault("stage", "startup")
+        with contextlib.suppress(OSError, ValueError):
+            outcome.update(json.loads((a.path / "limits.json").read_text()))
     return ProjectResult(
         a.cache.key,
+        requested_memory_mib=task["memory_mib"],
+        requested_git_memory_mib=task["git_memory_mib"],
         cache=a.cache,
         seconds=time.monotonic() - a.started,
         temp_peak_bytes=a.temp_peak,
@@ -246,6 +273,7 @@ def run(
                     "retry_errors": retry_errors,
                     "timeout": limits.timeout_s,
                     "memory_mib": limits.memory_mib,
+                    "git_memory_mib": limits.git_memory_mib,
                 },
             )
         )
@@ -317,7 +345,15 @@ def _schedule(jobs: list, root: Path, tmp: Path, limits: Limits) -> list[Project
                 cursor += 1
             if active:
                 remaining = min(a.started for a in active) + limits.timeout_s - time.monotonic()
-                time.sleep(max(0, min(0.1, remaining)))
+                delay = max(0, min(0.1, remaining))
+                if sys.platform.startswith("linux"):
+                    deadline = time.monotonic() + delay
+                    while (left := deadline - time.monotonic()) > 0:
+                        for a in active:
+                            a.git_peak = max(a.git_peak or 0, sample_git(a.proc.pid) or 0) or None
+                        time.sleep(min(left, 0.02))
+                else:
+                    time.sleep(delay)
     finally:
         for a in active:
             _stop(a)

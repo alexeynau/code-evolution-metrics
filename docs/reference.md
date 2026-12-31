@@ -55,6 +55,9 @@ month in which it was merged.
 
 ## Scope, source_root and src
 
+[Multiple directories, package prefixes, diagnostics and migration](import-resolution.md)
+
+
 | Setting | Meaning | Applies to |
 | --- | --- | --- |
 | `scope=Scope.REPOSITORY` | Select eligible files across the repository | Both metrics |
@@ -147,11 +150,12 @@ package with `__init__.py`. Multiple remaining candidates raise `ValueError`.
 With no candidates, selection falls back to the repository root. There is
 no file coverage threshold.
 
-When `source_root` is omitted, the library looks for an enclosing `src/`
-that is not itself a package, then follows the chain of package
+`RootPolicy.AUTO` uses explicit overrides followed by supported static
+packaging metadata. The fallback heuristic and `RootPolicy.LEGACY`
+look for an enclosing `src/` that is not itself a package, then follow the chain of package
 `__init__.py` files in the selected commit, including parents outside the
 scope. In a whole repository mixing top-level files and a non-package
-`src/`, automatic mode strips `src/` only from files under it and reports
+`src/`, the heuristic strips `src/` only from files under it and reports
 `source_root=None`.
 
 ### In-memory graphs
@@ -175,9 +179,12 @@ components and combines reachable file sets as bit masks in blocks.
 matrix in graph iteration order. Use `False` for direct edges.
 
 For a snapshot obtained from `read_snapshot`, use
-`import_graph(snapshot.sources, source_root=snapshot.source_root)`.
+`import_graph(snapshot.sources, source_roots=snapshot.source_roots)`.
 Both `import_graph` and `module_index` accept the legacy `root` hint for
-automatic detection. Pass only one of `root` and `source_root`.
+automatic detection. Pass only one of `root`, `source_root` and `source_roots`.
+In-memory calls cannot discover Git metadata. Use `report.resolution` for
+a snapshot’s chosen mappings and import counts. A single `source_root` is
+`None` for layouts that require multiple roots or a package prefix.
 
 ### Duplicate module names
 
@@ -290,12 +297,12 @@ once. The metric does not estimate repeated coupling between pairs of files.
 ## Installation and migration
 
 For offline installation, upload the wheel to the notebook environment
-and use `%pip install ./code_evolution_metrics-0.3.0-py3-none-any.whl`.
+and use `%pip install ./code_evolution_metrics-0.4.0-py3-none-any.whl`.
 The base package has no third-party runtime dependencies. Git is only
 required for repository analysis.
 
 Compared with `v0.2.0-alpha1`, version 0.3.0 adds propagation cost history,
-local paths and `ref=` in both modules, plus a [repository pipeline](pipeline-0.3.md).
+local paths and `ref=` in both modules, plus a [repository pipeline](pipeline.md).
 Existing single-month calls still work.
 
 **Migrating from 0.1.x** — The distribution is now `code-evolution-metrics`

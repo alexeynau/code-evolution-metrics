@@ -1,6 +1,20 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.4.0 (unreleased)
+
+- [Resolve imports](docs/import-resolution.md) with static packaging metadata
+  from each Git revision or explicit directory and package mappings.
+  `RootPolicy.LEGACY` keeps the 0.3.0 layout heuristic.
+- Report alias counts, unresolved candidates and configuration warnings
+  separately from syntax recovery. Existing file and commit filters,
+  denominators and month selection are unchanged.
+- Start a fresh cache for schema 3. Policy, mappings and algorithm version
+  are part of the compatibility check.
+- [Pipeline memory](docs/pipeline.md#memory-and-failures) now supports a
+  separate Git budget on Linux. Failure details include stage and limits.
+  Unavailable peaks are returned as `None`.
+
+## 0.3.0
 
 Changes since `v0.2.0-alpha1`
 

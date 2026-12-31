@@ -10,17 +10,23 @@ from io import BytesIO
 from pathlib import Path
 from typing import assert_never
 
+from ._layout import choose_layout, metadata_paths
 from ._models import Directory, NoSnapshotError, Repository, Scope, Snapshot
-from ._paths import infer_source_root, validate_source_root
+from ._resources import git_options
 
 
 def _git(repo: Repository, *args: str, data: bytes = b"") -> bytes:
     path = Path(repo.path).expanduser().resolve()
     result = subprocess.run(
-        ["git", "-C", str(path), *args], input=data, capture_output=True, check=False
+        ["git", "-C", str(path), *args],
+        input=data,
+        capture_output=True,
+        check=False,
+        **git_options(),
     )
     if result.returncode:
-        raise RuntimeError(result.stderr.decode(errors="replace").strip())
+        detail = result.stderr.decode(errors="replace").strip()
+        raise RuntimeError(detail or f"git {args[0]} exited with code {result.returncode}")
     return result.stdout
 
 
@@ -74,15 +80,19 @@ def month_commit(repo: Repository, month: str) -> tuple[str, datetime]:
     """Find the first commit on the first-parent chain at or before month-end UTC."""
     _, cutoff = _month_bounds(month)
     tip = _resolve_tip(repo)
-    line = _git(
-        repo,
-        "rev-list",
-        "--first-parent",
-        "--timestamp",
-        "-1",
-        "--before=" + cutoff.isoformat(),
-        tip,
-    ).decode().strip()
+    line = (
+        _git(
+            repo,
+            "rev-list",
+            "--first-parent",
+            "--timestamp",
+            "-1",
+            "--before=" + cutoff.isoformat(),
+            tip,
+        )
+        .decode()
+        .strip()
+    )
     if not line:
         shallow = _is_shallow(repo)
         hint = " This clone is shallow. Try a full clone." if shallow else ""
@@ -158,15 +168,21 @@ def _detect_root(repo: Repository, blobs: dict[str, str]) -> str:
 
     if "pyproject.toml" in blobs:
         raw = _git(repo, "cat-file", "blob", blobs["pyproject.toml"])
-        metadata = tomllib.loads(raw.decode("utf-8-sig"))
-        name = metadata.get("project", {}).get("name", "")
+        try:
+            metadata = tomllib.loads(raw.decode("utf-8-sig"))
+            name = metadata.get("project", {}).get("name", "")
+        except (ValueError, AttributeError):
+            # Unusable metadata cannot identify a scope. The layout reader
+            # records its own diagnostic for the selected snapshot.
+            name = ""
+        if not isinstance(name, str):
+            name = ""
         package = re.sub(r"[-.]+", "_", name).lower()
         if package and f"{package}/__init__.py" in candidates:
             return package
 
     packages = sorted(
-        p.split("/")[0] for p in candidates
-        if p.count("/") == 1 and p.endswith("/__init__.py")
+        p.split("/")[0] for p in candidates if p.count("/") == 1 and p.endswith("/__init__.py")
     )
     if len(packages) == 1:
         return packages[0]
@@ -180,9 +196,7 @@ def read_snapshot(repo: Repository, month: str) -> Snapshot:
     return _read_snapshot_at(repo, month, *month_commit(repo, month))
 
 
-def _read_snapshot_at(
-    repo: Repository, month: str, commit: str, timestamp: datetime
-) -> Snapshot:
+def _read_snapshot_at(repo: Repository, month: str, commit: str, timestamp: datetime) -> Snapshot:
     blobs = _tree(repo, commit)
     root = choose_root(repo, blobs)
     prefix = "" if root == "." else root + "/"
@@ -194,24 +208,32 @@ def _read_snapshot_at(
     if not paths:
         raise NoSnapshotError(f"No eligible .py files under {root!r} at {commit[:12]}")
 
-    if repo.source_root is None:
-        source_root = infer_source_root(root, blobs, paths)
-    else:
-        source_root = str(repo.source_root)
-        validate_source_root(source_root, paths)
-
+    metadata = metadata_paths(repo, paths, blobs)
+    requested = list(dict.fromkeys(paths + metadata))
     # Read all blobs in one Git process. Each header gives the length in bytes.
-    request = "".join(blobs[p] + "\n" for p in paths).encode()
+    request = "".join(blobs[p] + "\n" for p in requested).encode()
     stream = BytesIO(_git(repo, "cat-file", "--batch", data=request))
     sources = {}
-    for path in paths:
+    for path in requested:
         oid, kind, length = stream.readline().split()
         if oid.decode() != blobs[path] or kind != b"blob":
             raise RuntimeError(f"Invalid Git response for {path}")
         sources[path] = stream.read(int(length))
         if stream.read(1) != b"\n":
             raise RuntimeError(f"Incomplete Git response for {path}")
+    base, roots, reason, warnings = choose_layout(
+        repo, root, paths, blobs, {name: sources[name] for name in metadata}
+    )
     return Snapshot(
-        month, commit, timestamp, root, sources, tuple(tests), tuple(other),
-        source_root=source_root,
+        month,
+        commit,
+        timestamp,
+        root,
+        {p: sources[p] for p in paths},
+        tuple(tests),
+        tuple(other),
+        source_root=base,
+        source_roots=roots,
+        root_reason=reason,
+        root_warnings=warnings,
     )

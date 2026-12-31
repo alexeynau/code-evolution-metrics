@@ -34,6 +34,50 @@ class DependencyStrategy(Enum):
     IMPORTS = "imports"
 
 
+class RootPolicy(Enum):
+    """Choose revision metadata or the historical 0.3.0 layout heuristic."""
+
+    AUTO = "auto"
+    LEGACY = "legacy"
+
+
+@dataclass(frozen=True)
+class SourceRoot:
+    """Map a repository-relative directory to an optional dotted package prefix."""
+
+    path: Path | str
+    package: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "path", relative_path(self.path, "SourceRoot"))
+        if not isinstance(self.package, str) or (
+            self.package and not all(p.isidentifier() for p in self.package.split("."))
+        ):
+            raise ValueError("Expected a dotted package name or an empty prefix")
+
+
+def _normalize_roots(roots: tuple[SourceRoot, ...]) -> tuple[SourceRoot, ...]:
+    if not all(isinstance(r, SourceRoot) for r in roots):
+        raise TypeError("source_roots must contain SourceRoot instances")
+    unique = set(roots)
+    if len({r.path for r in unique}) != len(unique):
+        raise ValueError("Conflicting package prefixes for the same source directory")
+    return tuple(sorted(unique, key=lambda r: str(r.path)))
+
+
+@dataclass(frozen=True)
+class ImportResolution:
+    """Import alias counts and bounded diagnostics, independent of parse errors."""
+
+    roots: tuple[SourceRoot, ...] = ()
+    reason: str = ""
+    warnings: tuple[str, ...] = ()
+    ambiguous: bool = False
+    resolved_imports: int = 0
+    suspicious_imports: int = 0
+    examples: tuple[str, ...] = ()
+
+
 class ModuleConflict(Enum):
     """How to handle sibling x.py and x/__init__.py in the same directory."""
 
@@ -63,15 +107,32 @@ class Repository:
     on_syntax_error: SyntaxErrorStrategy = SyntaxErrorStrategy.RAISE
     test_dirs: tuple[str, ...] = ("test", "tests", "testing", "__tests__")
     test_files: tuple[str, ...] = (
-        "test.py", "tests.py", "test_*.py", "test[A-Z]*.py", "*_test.py",
-        "*_tests.py", "conftest.py", "tests_*.py",
+        "test.py",
+        "tests.py",
+        "test_*.py",
+        "test[A-Z]*.py",
+        "*_test.py",
+        "*_tests.py",
+        "conftest.py",
+        "tests_*.py",
     )
     exclude_dirs: tuple[str, ...] = (
-        "doc", "docs", "examples", "benchmarks", ".github", ".venv", "venv",
-        "build", "dist", "__pycache__", "site-packages",
+        "doc",
+        "docs",
+        "examples",
+        "benchmarks",
+        ".github",
+        ".venv",
+        "venv",
+        "build",
+        "dist",
+        "__pycache__",
+        "site-packages",
     )
     source_root: Path | str | None = None
     module_conflict: ModuleConflict = ModuleConflict.RAISE
+    root_policy: RootPolicy = RootPolicy.AUTO
+    source_roots: tuple[SourceRoot, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.scope, (Scope, Directory)):
@@ -82,6 +143,12 @@ class Repository:
             raise TypeError("on_syntax_error must be a SyntaxErrorStrategy")
         if not isinstance(self.module_conflict, ModuleConflict):
             raise TypeError("module_conflict must be a ModuleConflict")
+        if not isinstance(self.root_policy, RootPolicy):
+            raise TypeError("root_policy must be a RootPolicy")
+        roots = _normalize_roots(tuple(self.source_roots))
+        if roots and (self.source_root is not None or self.root_policy is RootPolicy.LEGACY):
+            raise ValueError("source_roots cannot be combined with source_root or LEGACY")
+        object.__setattr__(self, "source_roots", roots)
         if self.source_root is not None:
             object.__setattr__(self, "source_root", relative_path(self.source_root, "source_root"))
 
@@ -110,6 +177,9 @@ class Snapshot:
     excluded_tests: tuple[str, ...]
     excluded_other: tuple[str, ...]
     source_root: str | None = None
+    source_roots: tuple[SourceRoot, ...] = ()
+    root_reason: str = ""
+    root_warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -139,6 +209,7 @@ class PropagationCostReport:
     excluded_other: tuple[str, ...]
     source_root: str | None = None
     shadowed_files: tuple[str, ...] = ()
+    resolution: ImportResolution = ImportResolution()
 
     @property
     def n(self) -> int:

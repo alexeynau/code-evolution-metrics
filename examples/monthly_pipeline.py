@@ -9,6 +9,7 @@ from code_evolution_metrics import (
     DependencyStrategy,
     ModuleConflict,
     Repository,
+    RootPolicy,
     Scope,
     SyntaxErrorStrategy,
     without_vendor,
@@ -24,6 +25,8 @@ def main() -> int:
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--memory-mib", type=int)
+    parser.add_argument("--git-memory-mib", type=int)
+    parser.add_argument("--legacy-roots", action="store_true", help="use 0.3.0 import names")
     parser.add_argument("--recover", action="store_true")
     parser.add_argument("--prefer-package", action="store_true")
     parser.add_argument("--without-vendor", action="store_true")
@@ -36,6 +39,7 @@ def main() -> int:
             path=path.resolve(),
             scope=Scope.REPOSITORY,
             dependency_strategy=DependencyStrategy.IMPORTS,
+            root_policy=RootPolicy.LEGACY if args.legacy_roots else RootPolicy.AUTO,
             module_conflict=(
                 ModuleConflict.PREFER_PACKAGE if args.prefer_package else ModuleConflict.RAISE
             ),
@@ -52,13 +56,15 @@ def main() -> int:
         args.start,
         args.end,
         cache_dir=args.cache,
-        limits=Limits(workers=args.workers, memory_mib=args.memory_mib),
+        limits=Limits(
+            workers=args.workers, memory_mib=args.memory_mib, git_memory_mib=args.git_memory_mib
+        ),
         include_commits=not args.pc_only,
         retry_errors=args.retry_errors,
     )
     failed = False
     for result in results:
-        print(result.key, result.status, result.detail or "", file=sys.stderr)
+        print(result.key, result.status, result.stage or "", result.detail or "", file=sys.stderr)
         failed |= result.status != "complete"
         if result.status in ("complete", "with_errors"):
             for row in result.rows():
